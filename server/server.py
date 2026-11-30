@@ -1,4 +1,5 @@
 import ssl, json, secrets, time
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
@@ -7,7 +8,8 @@ from pathlib import Path
 import sys
 
 PORT = 8080
-NONCE_TTL = 60
+NONCE_TTL = 10
+FP_POST_TIMEOUT = 10
 
 USERS_FILE = Path(__file__).with_name("users.json")
 
@@ -45,6 +47,27 @@ def load_users():
 
 USERS = load_users()
 SESSIONS = {}
+SESSIONS_LOCK = threading.Lock()
+
+
+def report_missing_fingerprint(session_id, nonce, client_address):
+    with SESSIONS_LOCK:
+        session = SESSIONS.get(session_id)
+        if (
+            not session
+            or session.get("nonce") != nonce
+            or session.get("fp_request_received")
+        ):
+            return
+        session["fp_timer"] = None
+        username = session["user"]
+
+    print(
+        f"Suspicious activity from IP {client_address} for user {username}: "
+        f"no /fp POST received within {FP_POST_TIMEOUT} seconds",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def save_users():
@@ -129,7 +152,8 @@ class Server(BaseHTTPRequestHandler):
         return None
 
     def session(self):
-        return SESSIONS.get(self.get_session_id())
+        with SESSIONS_LOCK:
+            return SESSIONS.get(self.get_session_id())
 
     def is_authenticated(self):
         return self.session() is not None
@@ -144,12 +168,31 @@ class Server(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def serve_secure(self):
-        if not self.is_authenticated():
+        session_id = self.get_session_id()
+        with SESSIONS_LOCK:
+            session = SESSIONS.get(session_id)
+            if session:
+                old_timer = session.get("fp_timer")
+                nonce = secrets.token_hex(16)
+                session["nonce"] = nonce
+                session["nonce_exp"] = time.time() + NONCE_TTL
+                session["fp_request_received"] = False
+                timer = threading.Timer(
+                    FP_POST_TIMEOUT,
+                    report_missing_fingerprint,
+                    args=(session_id, nonce, self.client_address),
+                )
+                timer.daemon = True
+                session["fp_timer"] = timer
+            else:
+                old_timer = None
+
+        if not session:
             return self.redirect("/login")
-        s = self.session()
-        s["nonce"] = secrets.token_hex(16)
-        s["nonce_exp"] = time.time() + NONCE_TTL
-        self.send_html(SECURE_HTML.replace("{nonce}", s["nonce"]))
+        if old_timer:
+            old_timer.cancel()
+        self.send_html(SECURE_HTML.replace("{nonce}", nonce))
+        timer.start()
 
     def redirect(self, location, cookie_header=None):
         self.send_response(302)
@@ -179,7 +222,11 @@ class Server(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
         elif self.path == "/logout":
-            SESSIONS.pop(self.get_session_id(), None)
+            with SESSIONS_LOCK:
+                session = SESSIONS.pop(self.get_session_id(), None)
+                timer = session.get("fp_timer") if session else None
+            if timer:
+                timer.cancel()
             self.redirect("/login", "session_id=; Max-Age=0; Path=/; HttpOnly; Secure")
         elif self.path in ("/", "/secure"):
             self.serve_secure()
@@ -270,11 +317,14 @@ class Server(BaseHTTPRequestHandler):
             user = USERS.get(username)
             if user and user.get("password") == password:
                 token = secrets.token_hex(16)
-                SESSIONS[token] = {
-                    "user": username,
-                    "nonce": None,
-                    "nonce_exp": 0,
-                }
+                with SESSIONS_LOCK:
+                    SESSIONS[token] = {
+                        "user": username,
+                        "nonce": None,
+                        "nonce_exp": 0,
+                        "fp_request_received": False,
+                        "fp_timer": None,
+                    }
                 cookie = f"session_id={token}; Path=/; HttpOnly; Secure; SameSite=Lax"
                 self.redirect("/secure", cookie)
             else:
@@ -284,8 +334,16 @@ class Server(BaseHTTPRequestHandler):
                 )
 
         elif self.path == "/fp":
-            verdict, payload = self.evaluate(raw)
             s = self.session()
+            if s:
+                with SESSIONS_LOCK:
+                    timer = s.get("fp_timer")
+                    s["fp_timer"] = None
+                    s["fp_request_received"] = True
+                if timer:
+                    timer.cancel()
+
+            verdict, payload = self.evaluate(raw)
             alerts = [] if verdict == "ALLOW" else [verdict]
 
             # valid payload
