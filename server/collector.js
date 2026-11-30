@@ -24,10 +24,8 @@ async function collectAndSend() {
       body: JSON.stringify(payload),
     });
     const { verdict } = await res.json();
-    if (verdict === "ALLOW") {
-      window.location.href = "/home";
-    } else {
-      document.body.textContent = "Access denied: " + verdict;
+    if (verdict !== "ALLOW") {
+      console.warn("Suspicious activity detected:", verdict);
     }
   } catch (e) {
     console.error("fingerprint post failed", e);

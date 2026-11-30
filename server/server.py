@@ -2,23 +2,24 @@ import ssl, json, secrets, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
+from libinjection import is_sql_injection, is_xss
+from pathlib import Path
+import sys
 
-PORT=8080
-NONCE_TTL=60
+PORT = 8080
+NONCE_TTL = 60
 
-USERS = {"alice": "alice", "alex": "alex"}
+USERS_FILE = Path(__file__).with_name("users.json")
+with USERS_FILE.open(encoding="utf-8") as users_file:
+    USERS = json.load(users_file)
 SESSIONS = {}
 
-GATE_HTML = """
-<!DOCTYPE html>
-<html>
-<body>
-  <p>Checking your browser…</p>
-  <script>window.__NONCE__ = "{nonce}";</script>
-  <script src="/collector.js"></script>
-</body>
-</html>
-"""
+
+def save_users():
+    with USERS_FILE.open("w", encoding="utf-8") as users_file:
+        json.dump(USERS, users_file, indent=2)
+        users_file.write("\n")
+
 
 LOGIN_HTML = """
 <!DOCTYPE html>
@@ -39,11 +40,52 @@ SECURE_HTML = """
 <html>
 <body>
   <h2>Secure Area</h2>
-  <p>Welcome! You are viewing a protected page over HTTPS.</p>
+  <p>Welcome!</p>
   <a href="/logout">Log Out</a>
+  <script>window.__NONCE__ = "{nonce}";</script>
+  <script src="/collector.js"></script>
 </body>
 </html>
 """
+
+SQLI_FLAGS = {
+    "k": "keyword",
+    "U": "UNION",
+    "E": "expression keyword (SELECT, etc.)",
+    "B": "group keyword",
+    "t": "SQL type",
+    "f": "function",
+    "n": "bareword/name",
+    "1": "number",
+    "v": "variable",
+    "s": "string",
+    "o": "operator",
+    "&": "logic operator (AND/OR)",
+    "c": "comment",
+    "A": "collate",
+    "T": "T-SQL keyword",
+    "(": "left paren",
+    ")": "right paren",
+    "{": "left brace",
+    "}": "right brace",
+    ".": "dot",
+    ",": "comma",
+    ":": "colon",
+    ";": "semicolon",
+    "X": "known-bad token",
+    "F": "known-bad function",
+    "?": "unknown",
+    "\\": "backslash",
+}
+
+XSS_FLAGS = {
+    0: "input contains HTML/script injection",
+    1: "input looks like an injected attribute",
+    2: "input looks like a single-quote breakout",
+    3: "input looks like a double-quote breakout",
+    4: "input looks like a backtick breakout",
+}
+
 
 class Server(BaseHTTPRequestHandler):
     def get_session_id(self):
@@ -60,10 +102,6 @@ class Server(BaseHTTPRequestHandler):
     def is_authenticated(self):
         return self.session() is not None
 
-    def is_verified(self):
-        s = self.session()
-        return bool(s and s["verified"])
-
     def send_json(self, obj, status=200):
         data = json.dumps(obj).encode()
         self.send_response(status)
@@ -73,15 +111,13 @@ class Server(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def serve_gate(self):
+    def serve_secure(self):
         if not self.is_authenticated():
             return self.redirect("/login")
-        if self.is_verified():
-            return self.send_html(SECURE_HTML)
         s = self.session()
         s["nonce"] = secrets.token_hex(16)
         s["nonce_exp"] = time.time() + NONCE_TTL
-        self.send_html(GATE_HTML.replace("{nonce}", s["nonce"]))
+        self.send_html(SECURE_HTML.replace("{nonce}", s["nonce"]))
 
     def redirect(self, location, cookie_header=None):
         self.send_response(302)
@@ -110,8 +146,8 @@ class Server(BaseHTTPRequestHandler):
         elif self.path == "/logout":
             SESSIONS.pop(self.get_session_id(), None)
             self.redirect("/login", "session_id=; Max-Age=0; Path=/; HttpOnly; Secure")
-        elif self.path in ("/", "/secure", "/home"):
-            self.serve_gate()
+        elif self.path in ("/", "/secure"):
+            self.serve_secure()
         else:
             self.send_html("<h1>404 Not Found</h1>", status=404)
 
@@ -123,52 +159,167 @@ class Server(BaseHTTPRequestHandler):
             params = parse_qs(raw.decode("utf-8"))
             username = params.get("username", [""])[0]
             password = params.get("password", [""])[0]
-            print(f"login attempt: username={username}, password={password}")
-            if USERS.get(username) == password:
+            is_sqli_user = is_sql_injection(username)
+            is_sqli_pswd = is_sql_injection(password)
+            is_xss_user = is_xss(username)
+            is_xss_pswd = is_xss(password)
+            if is_sqli_user["is_sqli"]:
+                print(
+                    f"Suspicious input from IP {self.client_address}:",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(
+                    f"Detected SQLi attempt in username: {username}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(f"Detected fingerprints:", file=sys.stderr, flush=True)
+                for ch in is_sqli_user["fingerprint"]:
+                    print(
+                        f"  {ch}: {SQLI_FLAGS.get(ch, 'unknown')}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if is_sqli_pswd["is_sqli"]:
+                print(
+                    f"Suspicious input from IP {self.client_address}:",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(
+                    f"Detected SQLi attempt in password: {username}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(f"Detected fingerprints:", file=sys.stderr, flush=True)
+                for ch in is_sqli_pswd["fingerprint"]:
+                    print(
+                        f"  {ch}: {SQLI_FLAGS.get(ch, 'unknown')}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if is_xss_user["is_xss"]:
+                print(
+                    f"Suspicious input from IP {self.client_address}:",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(
+                    f"Detected XSS attack attempt in username: {username}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(
+                    f"Reason: {XSS_FLAGS[is_xss_user['flag']]}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            if is_xss_pswd["is_xss"]:
+                print(
+                    f"Suspicious input from IP {self.client_address}:",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(
+                    f"Detected XSS attack attempt in password: {username}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                print(
+                    f"Reason: {XSS_FLAGS[is_xss_pswd['flag']]}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+            user = USERS.get(username)
+            if user and user.get("password") == password:
                 token = secrets.token_hex(16)
-                SESSIONS[token] = {"user": username, "verified": False,
-                                   "nonce": None, "nonce_exp": 0, "fp": None}
+                SESSIONS[token] = {
+                    "user": username,
+                    "nonce": None,
+                    "nonce_exp": 0,
+                }
                 cookie = f"session_id={token}; Path=/; HttpOnly; Secure; SameSite=Lax"
                 self.redirect("/secure", cookie)
             else:
-                self.send_html("<p>Invalid credentials. <a href='/login'>Try again</a></p>", status=401)
+                self.send_html(
+                    "<p>Invalid credentials. <a href='/login'>Try again</a></p>",
+                    status=401,
+                )
 
         elif self.path == "/fp":
+            verdict, payload = self.evaluate(raw)
             s = self.session()
-            if not s:
-                return self.send_json({"verdict": "NO_SESSION"}, 401)
-            try:
-                payload = json.loads(raw)
-            except ValueError:
-                return self.send_json({"verdict": "BAD_REQUEST"}, 400)
+            alerts = [] if verdict == "ALLOW" else [verdict]
 
-            expected, exp = s["nonce"], s["nonce_exp"]
-            s["nonce"], s["nonce_exp"] = None, 0
+            # valid payload
+            if (
+                s
+                and isinstance(payload, dict)
+                and verdict in ("ALLOW", "AUTOMATION", "UA_MISMATCH")
+            ):
+                fingerprint = {
+                    key: value for key, value in payload.items() if key != "nonce"
+                }
+                user = USERS[s["user"]]
+                known_fingerprint = user.get("fingerprint")
+                if known_fingerprint is None:
+                    user["fingerprint"] = fingerprint
+                elif known_fingerprint != fingerprint:
+                    alerts.append("FINGERPRINT_MISMATCH")
+                    if verdict == "ALLOW":
+                        verdict = "FINGERPRINT_MISMATCH"
 
-            sent = str(payload.get("nonce", ""))
-            if not expected or time.time() > exp \
-               or not secrets.compare_digest(sent, expected):
-                return self.send_json({"verdict": "BAD_NONCE"}, 403)
+                user["last_seen_fingerprint"] = fingerprint
+                save_users()
 
-            verdict = self.evaluate(payload)
-            if verdict == "ALLOW":
-                s["verified"] = True
-                s["fp"] = payload
+            if alerts:
+                username = s["user"] if s else "unknown"
+                print(
+                    f"Suspicious fingerprint from IP {self.client_address} "
+                    f"for user {username}: "
+                    f"{', '.join(alerts)}",
+                    file=sys.stderr,
+                    flush=True,
+                )
             self.send_json({"verdict": verdict})
 
-    def evaluate(self, p):
-        if p.get("webdriver") is True:
-            return "AUTOMATION"
-        if p.get("ua") != self.headers.get("User-Agent"):
-            return "UA_MISMATCH"
-        return "ALLOW"
+    def evaluate(self, raw):
+        s = self.session()
+        if not s:
+            return "NO_SESSION_FOUND", None
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            return "BAD_REQUEST", None
+        if not isinstance(payload, dict):
+            return "BAD_REQUEST", None
+
+        expected, exp = s["nonce"], s["nonce_exp"]
+        s["nonce"], s["nonce_exp"] = None, 0
+        sent = payload.get("nonce")
+
+        if not expected or time.time() > exp:
+            return "EXPIRED_NONCE", payload
+        if not isinstance(sent, str) or not secrets.compare_digest(
+            sent.encode("utf-8"), expected.encode("utf-8")
+        ):
+            return "BAD_NONCE", payload
+        if payload.get("webdriver") is True:
+            return "AUTOMATION", payload
+        if payload.get("ua") != self.headers.get("User-Agent"):
+            return "UA_MISMATCH", payload
+        return "ALLOW", payload
+
 
 class LogServer(HTTPServer):
     def get_request(self):
         newsocket, fromaddr = super().get_request()
         methods = [
-            attr for attr in dir(newsocket)
-            if callable(getattr(newsocket,attr)) and not attr.startswith("__")
+            attr
+            for attr in dir(newsocket)
+            if callable(getattr(newsocket, attr)) and not attr.startswith("__")
         ]
         # print(type(newsocket))
         # print(methods)
@@ -182,7 +333,7 @@ class LogServer(HTTPServer):
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
-server = LogServer(('', PORT), Server)
+server = LogServer(("", PORT), Server)
 print(f"Serving on port {PORT}")
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
