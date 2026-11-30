@@ -220,7 +220,7 @@ class Server(BaseHTTPRequestHandler):
                     flush=True,
                 )
                 print(
-                    f"Detected SQLi attempt in password: {username}",
+                    f"Detected SQLi attempt in password: {password}",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -254,7 +254,7 @@ class Server(BaseHTTPRequestHandler):
                     flush=True,
                 )
                 print(
-                    f"Detected XSS attack attempt in password: {username}",
+                    f"Detected XSS attack attempt in password: {password}",
                     file=sys.stderr,
                     flush=True,
                 )
