@@ -2,14 +2,20 @@ import ssl, json, secrets, time
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.cookies import SimpleCookie
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
+from urllib.request import Request, urlopen
+from urllib.error import URLError, HTTPError
 from libinjection import is_sql_injection, is_xss
 from pathlib import Path
 import sys
 
 PORT = 8080
+PORT = 8080
 NONCE_TTL = 10
 FP_POST_TIMEOUT = 10
+
+IDS_API_URL = "http://127.0.0.1:8765/fingerprint"
+IDS_API_TOKEN = "test-secret"
 
 USERS_FILE = Path(__file__).with_name("users.json")
 
@@ -166,6 +172,53 @@ class Server(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def get_passive_fingerprint(self):
+        ip, port = self.client_address[:2]
+
+        params = urlencode({
+            "ip": ip,
+            "port": port,
+        })
+
+        url = f"{IDS_API_URL}?{params}"
+
+        request = Request(
+            url,
+            headers={
+                "X-IDS-Token": IDS_API_TOKEN,
+            },
+            method="GET",
+        )
+
+        for attempt in range(3):
+            try:
+                with urlopen(request, timeout=2) as response:
+                    result = json.loads(response.read().decode("utf-8"))
+
+                if result.get("found"):
+                    return result.get("fingerprint")
+
+            except HTTPError as e:
+                if e.code != 404:
+                    print(
+                        f"[IDS] API returned HTTP {e.code}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+
+            except (URLError, TimeoutError, json.JSONDecodeError) as e:
+                print(
+                    f"[IDS] API request failed: {e}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
+
+            if attempt < 2:
+                time.sleep(0.1)
+
+        return None
 
     def serve_secure(self):
         session_id = self.get_session_id()
@@ -344,6 +397,26 @@ class Server(BaseHTTPRequestHandler):
                     timer.cancel()
 
             verdict, payload = self.evaluate(raw)
+
+            # Retrieve the passive TLS fingerprint from the IDS.
+            passive_fingerprint = self.get_passive_fingerprint()
+
+            print("=" * 60)
+            print("[SERVER] PASSIVE TLS FINGERPRINT RECEIVED")
+            print(f"Client IP:    {self.client_address[0]}")
+            print(f"Client Port:  {self.client_address[1]}")
+
+            if passive_fingerprint:
+                print(f"JA4:          {passive_fingerprint.get('ja4')}")
+                print(f"ALPN:         {passive_fingerprint.get('alpn')}")
+                print(f"GREASE:       {passive_fingerprint.get('grease')}")
+                print(f"Cipher Count: {passive_fingerprint.get('n_ciphers')}")
+                print("Status:       Successfully retrieved from IDS")
+            else:
+                print("Status:       No passive fingerprint received")
+
+            print("=" * 60, flush=True)
+
             alerts = [] if verdict == "ALLOW" else [verdict]
 
             # valid payload
