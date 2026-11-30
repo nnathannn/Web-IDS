@@ -154,15 +154,18 @@ class Server(BaseHTTPRequestHandler):
     def redirect(self, location, cookie_header=None):
         self.send_response(302)
         self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
         if cookie_header:
             self.send_header("Set-Cookie", cookie_header)
         self.end_headers()
 
     def send_html(self, html, status=200):
+        data = html.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(html.encode("utf-8"))
+        self.wfile.write(data)
 
     def do_GET(self):
         if self.path == "/login":
