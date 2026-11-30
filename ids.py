@@ -9,6 +9,9 @@ import ipaddress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+from collections import defaultdict, deque
+from pathlib import Path
+from datetime import datetime, timezone
 
 from scapy.all import IP, TCP, Raw, sniff
 
@@ -39,6 +42,83 @@ class PassiveStore:
             return fingerprint
 
 passive = PassiveStore()
+
+TLS_WINDOW = 20
+
+TLS_THRESHOLDS = {
+    20: "SUSPICIOUS",
+    50: "HIGH_ACTIVITY",
+    100: "POTENTIALLY_MALICIOUS"
+}
+
+tls_connections = defaultdict(deque)
+tls_alerted = defaultdict(set)
+TLS_LOCK = threading.Lock()
+
+LOG_FILE = Path(__file__).with_name("ids_logs.jsonl")
+LOG_LOCK = threading.Lock()
+
+def log_event(event_type, ip, port, details=None):
+    event = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "event_type": event_type,
+        "source_ip": ip,
+        "source_port": port,
+        "details": details or {}
+    }
+
+    with LOG_LOCK:
+        with LOG_FILE.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(event) + "\n")
+
+    print(
+        f"[IDS ALERT] {event_type} | IP={ip} | Port={port}",
+        flush=True
+    )
+
+def detect_tls_connection_rate(ip, port):
+    now = time.time()
+
+    with TLS_LOCK:
+        attempts = tls_connections[ip]
+
+        # Remove connections older than 60 seconds
+        while attempts and now - attempts[0] > TLS_WINDOW:
+            attempts.popleft()
+
+        # Record the new ClientHello
+        attempts.append(now)
+
+        count = len(attempts)
+
+        # Check each threshold
+        triggered = []
+
+        for threshold, severity in TLS_THRESHOLDS.items():
+            if count >= threshold and threshold not in tls_alerted[ip]:
+                tls_alerted[ip].add(threshold)
+                triggered.append((threshold, severity))
+
+        # Reset thresholds once activity drops below them
+        for threshold in list(tls_alerted[ip]):
+            if count < threshold:
+                tls_alerted[ip].discard(threshold)
+
+    # Log outside the lock
+    for threshold, severity in triggered:
+        log_event(
+            event_type=f"TLS_CONNECTION_RATE_{severity}",
+            ip=ip,
+            port=port,
+            details={
+                "tls_connections": count,
+                "threshold": threshold,
+                "window_seconds": TLS_WINDOW,
+                "severity": severity
+            }
+        )
+
+    return count
 
 class FingerprintHandler(BaseHTTPRequestHandler):
     api_token = None
@@ -177,6 +257,7 @@ def on_packet(packet):
         )
 
         passive.put(key, fingerprint)
+        detect_tls_connection_rate(ip, packet[TCP].sport)
 
         print(
             f"[IDS] ClientHello detected | "
@@ -307,7 +388,7 @@ def start_sniffer(iface):
 
     sniff(
         iface=iface,
-        filter="tcp dst port 8080",
+        filter="tcp",
         prn=on_packet,
         store=False
     )
