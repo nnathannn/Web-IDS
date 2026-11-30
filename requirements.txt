@@ -1,0 +1,8 @@
+certifi==2026.11.20
+cffi==2.1.1
+curl-cffi==0.17.0
+libinjection-python==1.1.6
+mininet==2.3.0.dev6
+pycparser==3.12
+scapy==2.8.0
+setuptools==84.2.1
