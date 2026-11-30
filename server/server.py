@@ -10,8 +10,40 @@ PORT = 8080
 NONCE_TTL = 60
 
 USERS_FILE = Path(__file__).with_name("users.json")
-with USERS_FILE.open(encoding="utf-8") as users_file:
-    USERS = json.load(users_file)
+
+
+def load_users():
+    if USERS_FILE.exists():
+        with USERS_FILE.open(encoding="utf-8") as users_file:
+            contents = users_file.read()
+        users = json.loads(contents) if contents.strip() else {}
+    else:
+        users = {}
+
+    if not isinstance(users, dict):
+        raise ValueError("users.json must contain a JSON object")
+
+    if not users:
+        users = {
+            "alice": {
+                "password": "alice",
+                "fingerprint": None,
+                "last_seen_fingerprint": None,
+            },
+            "alex": {
+                "password": "alex",
+                "fingerprint": None,
+                "last_seen_fingerprint": None,
+            },
+        }
+        with USERS_FILE.open("w", encoding="utf-8") as users_file:
+            json.dump(users, users_file, indent=2)
+            users_file.write("\n")
+
+    return users
+
+
+USERS = load_users()
 SESSIONS = {}
 
 
