@@ -9,6 +9,9 @@ import ipaddress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+from collections import defaultdict, deque
+from pathlib import Path
+from datetime import datetime, timezone
 
 from scapy.all import IP, TCP, Raw, sniff
 
@@ -39,6 +42,150 @@ class PassiveStore:
             return fingerprint
 
 passive = PassiveStore()
+
+MALICIOUS_DB_FILE = Path(__file__).with_name("malicious_ja4.json")
+
+def load_malicious_ja4():
+    try:
+        with MALICIOUS_DB_FILE.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        fingerprints = {}
+        for entry in data.get("malicious_fingerprints", []):
+            fingerprint = entry.get("ja4")
+
+            if not fingerprint:
+                continue
+
+            fingerprints[fingerprint] = {
+                "source": entry.get("source", "unknown"),
+                "description": entry.get("description", "")
+            }
+
+        print(
+            f"[IDS] Loaded {len(fingerprints)} malicious JA4 fingerprints",
+            flush=True
+        )
+        return fingerprints
+    except FileNotFoundError:
+        print("[IDS] Malicious JA4 database not found", flush=True)
+        return {}
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"[IDS] Failed to load malicious JA4 database: {e}", flush=True)
+        return {}
+
+MALICIOUS_JA4 = load_malicious_ja4()
+
+malicious_ja4_alerted = set()
+MALICIOUS_JA4_LOCK = threading.Lock()
+
+def check_malicious_ja4(fingerprint, ip, port):
+    ja4_value = fingerprint.get("ja4")
+
+    if not ja4_value:
+        return
+
+    match = MALICIOUS_JA4.get(ja4_value)
+
+    if not match:
+        return
+
+    alert_key = (ip, ja4_value)
+
+    with MALICIOUS_JA4_LOCK:
+        if alert_key in malicious_ja4_alerted:
+            return
+
+        malicious_ja4_alerted.add(alert_key)
+
+    log_event(
+        event_type="MALICIOUS_JA4_DETECTED",
+        ip=ip,
+        port=port,
+        details={
+            "ja4": ja4_value,
+            "matched_source": match["source"],
+            "description": match["description"],
+            "severity": "HIGH"
+        }
+    )
+
+TLS_WINDOW = 20
+
+TLS_THRESHOLDS = {
+    20: "SUSPICIOUS",
+    50: "HIGH_ACTIVITY",
+    100: "POTENTIALLY_MALICIOUS"
+}
+
+tls_connections = defaultdict(deque)
+tls_alerted = defaultdict(set)
+TLS_LOCK = threading.Lock()
+
+LOG_FILE = Path(__file__).with_name("ids_logs.jsonl")
+LOG_LOCK = threading.Lock()
+
+def log_event(event_type, ip, port, details=None):
+    event = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "event_type": event_type,
+        "source_ip": ip,
+        "source_port": port,
+        "details": details or {}
+    }
+
+    with LOG_LOCK:
+        with LOG_FILE.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(event) + "\n")
+
+    print(
+        f"[IDS ALERT] {event_type} | IP={ip} | Port={port}",
+        flush=True
+    )
+
+def detect_tls_connection_rate(ip, port):
+    now = time.time()
+
+    with TLS_LOCK:
+        attempts = tls_connections[ip]
+
+        # Remove connections older than 60 seconds
+        while attempts and now - attempts[0] > TLS_WINDOW:
+            attempts.popleft()
+
+        # Record the new ClientHello
+        attempts.append(now)
+
+        count = len(attempts)
+
+        # Check each threshold
+        triggered = []
+
+        for threshold, severity in TLS_THRESHOLDS.items():
+            if count >= threshold and threshold not in tls_alerted[ip]:
+                tls_alerted[ip].add(threshold)
+                triggered.append((threshold, severity))
+
+        # Reset thresholds once activity drops below them
+        for threshold in list(tls_alerted[ip]):
+            if count < threshold:
+                tls_alerted[ip].discard(threshold)
+
+    # Log outside the lock
+    for threshold, severity in triggered:
+        log_event(
+            event_type=f"TLS_CONNECTION_RATE_{severity}",
+            ip=ip,
+            port=port,
+            details={
+                "tls_connections": count,
+                "threshold": threshold,
+                "window_seconds": TLS_WINDOW,
+                "severity": severity
+            }
+        )
+
+    return count
 
 class FingerprintHandler(BaseHTTPRequestHandler):
     api_token = None
@@ -176,7 +323,14 @@ def on_packet(packet):
             n_ciphers=len(ch["ciphers"])
         )
 
+        check_malicious_ja4(
+            fingerprint,
+            ip,
+            packet[TCP].sport
+        )
+
         passive.put(key, fingerprint)
+        detect_tls_connection_rate(ip, packet[TCP].sport)
 
         print(
             f"[IDS] ClientHello detected | "
@@ -307,7 +461,7 @@ def start_sniffer(iface):
 
     sniff(
         iface=iface,
-        filter="tcp dst port 8080",
+        filter="tcp",
         prn=on_packet,
         store=False
     )
