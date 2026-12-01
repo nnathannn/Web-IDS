@@ -43,6 +43,73 @@ class PassiveStore:
 
 passive = PassiveStore()
 
+MALICIOUS_DB_FILE = Path(__file__).with_name("malicious_ja4.json")
+
+def load_malicious_ja4():
+    try:
+        with MALICIOUS_DB_FILE.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        fingerprints = {}
+        for entry in data.get("malicious_fingerprints", []):
+            fingerprint = entry.get("ja4")
+
+            if not fingerprint:
+                continue
+
+            fingerprints[fingerprint] = {
+                "source": entry.get("source", "unknown"),
+                "description": entry.get("description", "")
+            }
+
+        print(
+            f"[IDS] Loaded {len(fingerprints)} malicious JA4 fingerprints",
+            flush=True
+        )
+        return fingerprints
+    except FileNotFoundError:
+        print("[IDS] Malicious JA4 database not found", flush=True)
+        return {}
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"[IDS] Failed to load malicious JA4 database: {e}", flush=True)
+        return {}
+
+MALICIOUS_JA4 = load_malicious_ja4()
+
+malicious_ja4_alerted = set()
+MALICIOUS_JA4_LOCK = threading.Lock()
+
+def check_malicious_ja4(fingerprint, ip, port):
+    ja4_value = fingerprint.get("ja4")
+
+    if not ja4_value:
+        return
+
+    match = MALICIOUS_JA4.get(ja4_value)
+
+    if not match:
+        return
+
+    alert_key = (ip, ja4_value)
+
+    with MALICIOUS_JA4_LOCK:
+        if alert_key in malicious_ja4_alerted:
+            return
+
+        malicious_ja4_alerted.add(alert_key)
+
+    log_event(
+        event_type="MALICIOUS_JA4_DETECTED",
+        ip=ip,
+        port=port,
+        details={
+            "ja4": ja4_value,
+            "matched_source": match["source"],
+            "description": match["description"],
+            "severity": "HIGH"
+        }
+    )
+
 TLS_WINDOW = 20
 
 TLS_THRESHOLDS = {
@@ -254,6 +321,12 @@ def on_packet(packet):
             alpn=ch["alpn"],
             grease=any(is_grease(c) for c in ch["ciphers"]),
             n_ciphers=len(ch["ciphers"])
+        )
+
+        check_malicious_ja4(
+            fingerprint,
+            ip,
+            packet[TCP].sport
         )
 
         passive.put(key, fingerprint)
