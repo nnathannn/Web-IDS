@@ -96,11 +96,11 @@ def report_missing_fingerprint(session_id, nonce, client_address):
         session["fp_timer"] = None
         username = session["user"]
 
-    print(
-        f"Suspicious activity from IP {client_address} for user {username}: "
-        f"no /fp POST received within {FP_POST_TIMEOUT} seconds",
-        file=sys.stderr,
-        flush=True,
+    log_server_event(
+        event_type="MISSING_FINGERPRINT",
+        ip=client_address[0],
+        username=username,
+        details=f"No JS POST request received within {FP_POST_TIMEOUT} s"
     )
 
 
