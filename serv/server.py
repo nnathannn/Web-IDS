@@ -3,7 +3,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
-from datetime import datetime, timezone
+from datetime import datetime
 from libinjection import is_sql_injection, is_xss
 from pathlib import Path
 import sys
@@ -20,7 +20,7 @@ SERVER_LOG_LOCK = threading.Lock()
 
 def log_server_event(event_type, ip, username, details=None):
     event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now().isoformat(),
         "event_type": event_type,
         "source_ip": ip,
         "username": username,
@@ -334,24 +334,35 @@ class Server(BaseHTTPRequestHandler):
             is_xss_user = is_xss(username)
             is_xss_pswd = is_xss(password)
             if is_sqli_user["is_sqli"]:
+                fingerprint = is_sqli_user["fingerprint"]
+                fp_details = []
+                for ch in fingerprint:
+                    fp_details.append(f"{ch}: {SQLI_FLAGS.get(ch, 'unknown')}")
+                fp_details_str = " | ".join(fp_details)
                 log_server_event(
                     event_type="SQLI_ATTEMPT",
                     ip=client_ip,
                     username=username or "unknown",
                     details={
                         "field": "username",
-                        "fingerprints": is_sqli_user["fingerprint"],
+                        "fingerprints": fingerprint,
+                        "fp_details": fp_details_str,
                         "severity": "HIGH"
                     }
                 )
             if is_sqli_pswd["is_sqli"]:
+                fingerprint = is_sqli_pswd["fingerprint"]
+                fp_details = []
+                for ch in fingerprint:
+                    fp_details.append(f"{ch}: {SQLI_FLAGS.get(ch, 'unknown')}")
                 log_server_event(
                     event_type="SQLI_ATTEMPT",
                     ip=client_ip,
                     username=username or "unknown",
                     details={
                         "field": "password",
-                        "fingerprints": is_sqli_pswd["fingerprint"],
+                        "fingerprints": fingerprint,
+                        "fp_details": fp_details_str,
                         "severity": "HIGH"
                     }
                 )
