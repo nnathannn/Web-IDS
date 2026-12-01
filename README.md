@@ -30,15 +30,18 @@
 
   Logging in as alice through port 8081 (different internal IP) logs the entry
   ```json
-  {
+   {
     "timestamp": "2026-12-01T03:10:25.415291+00:00",
     "event_type": "IP_MISMATCH",
     "source_ip": "10.0.4.1",
     "username": "alice",
-    "details": {"known_ip": "10.0.3.1", "observed_ip": "10.0.4.1", "severity": "MEDIUM"}
+    "details": {
+      "known_ip": "10.0.3.1",
+      "observed_ip": "10.0.4.1",
+      "severity": "MEDIUM"
+    }
   }
   ```
-  in `serv/server_logs.jsonl`.
 
   Logging in as alice through a different browser logs the entry
   ```json
