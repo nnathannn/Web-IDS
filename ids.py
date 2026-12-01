@@ -4,44 +4,12 @@ import argparse
 import hashlib
 import threading
 import time
-import hmac
-import ipaddress
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
 from collections import defaultdict, deque
 from pathlib import Path
 from datetime import datetime, timezone
 
 from scapy.all import IP, TCP, Raw, sniff
-
-class PassiveStore:
-    def __init__(self, ttl=300):
-        self.ttl = ttl
-        self.lock = threading.Lock()
-        self.data = {}
-
-    def put(self, key, fingerprint):
-        with self.lock:
-            self.data[key] = (time.time(), fingerprint)
-            for k in [k for k, (t, _) in self.data.items() if time.time() - t > self.ttl]:
-                del self.data[k]
-
-    def get(self, key):
-        with self.lock:
-            v = self.data.get(key)
-
-            if v is None:
-                return None
-
-            timestamp, fingerprint = v
-            if time.time() - timestamp > self.ttl:
-                del self.data[key]
-                return None
-
-            return fingerprint
-
-passive = PassiveStore()
 
 MALICIOUS_DB_FILE = Path(__file__).with_name("malicious_ja4.json")
 
@@ -149,7 +117,7 @@ def detect_tls_connection_rate(ip, port):
     with TLS_LOCK:
         attempts = tls_connections[ip]
 
-        # Remove connections older than 60 seconds
+        # Remove connections older than TLS_WINDOW seconds
         while attempts and now - attempts[0] > TLS_WINDOW:
             attempts.popleft()
 
@@ -186,78 +154,6 @@ def detect_tls_connection_rate(ip, port):
         )
 
     return count
-
-class FingerprintHandler(BaseHTTPRequestHandler):
-    api_token = None
-
-    def send_json(self, status, payload):
-        body = json.dumps(payload).encode("utf-8")
-
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        parsed = urlparse(self.path)
-
-        if parsed.path == "/health":
-            self.send_json(200, {
-                "status": "ok",
-                "service": "IDS"
-            })
-            return
-        
-        supplied_token = self.headers.get("X-IDS-Token", "")
-
-        if not hmac.compare_digest(supplied_token, self.api_token):
-            self.send_json(401, {"error": "Unauthorized"})
-            return
-
-       
-
-        if parsed.path != "/fingerprint":
-            self.send_json(404, {"error": "Endpoint not found"})
-            return
-
-        params = parse_qs(parsed.query)
-
-        # Require IP and port parameters
-        if "ip" not in params or "port" not in params:
-            self.send_json(400, {"error": "Missing ip or port"})
-            return
-
-        ip = params["ip"][0]
-
-        try:
-            ip = str(ipaddress.ip_address(ip))
-            port = int(params["port"][0])
-
-            if not 1 <= port <= 65535:
-                raise ValueError
-
-        except ValueError:
-            self.send_json(400, {"error": "Invalid IP or port"})
-            return
-
-        fingerprint = passive.get((ip, port))
-
-        if fingerprint is None:
-            self.send_json(404, {
-                "found": False,
-                "error": "Fingerprint not found"
-            })
-            return
-
-        self.send_json(200, {
-            "found": True,
-            "fingerprint": fingerprint
-        })
-
-    def log_message(self, format, *args):
-        print("[IDS API]", format % args)
-
 
 pending = {}
 pending_times = {}
@@ -329,7 +225,6 @@ def on_packet(packet):
             packet[TCP].sport
         )
 
-        passive.put(key, fingerprint)
         detect_tls_connection_rate(ip, packet[TCP].sport)
 
         print(
@@ -466,37 +361,12 @@ def start_sniffer(iface):
         store=False
     )
 
-
-def start_api(host, port, token):
-    FingerprintHandler.api_token = token
-
-    server = ThreadingHTTPServer((host, port), FingerprintHandler)
-
-    print(f"[API] Listening on {host}:{port}")
-    server.serve_forever()
-
-
 def main():
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--iface", required=True)
-    parser.add_argument("--api-host", default="127.0.0.1")
-    parser.add_argument("--api-port", type=int, default=8765)
-    parser.add_argument("--api-token", required=True)
-
     args = parser.parse_args()
-
-    # Run packet sniffing in a background thread
-    sniffer = threading.Thread(
-        target=start_sniffer,
-        args=(args.iface,),
-        daemon=True
-    )
-    sniffer.start()
-
-    # Run the API in the main thread
-    start_api(args.api_host, args.api_port, args.api_token)
-
+    start_sniffer(args.iface)
 
 if __name__ == "__main__":
     main()
