@@ -2,23 +2,39 @@ import ssl, json, secrets, time
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.cookies import SimpleCookie
-from urllib.parse import parse_qs, urlencode
-from urllib.request import Request, urlopen
-from urllib.error import URLError, HTTPError
+from urllib.parse import parse_qs
+from datetime import datetime, timezone
 from libinjection import is_sql_injection, is_xss
 from pathlib import Path
 import sys
 
 PORT = 8080
-PORT = 8080
 NONCE_TTL = 10
 FP_POST_TIMEOUT = 10
 
-IDS_API_URL = "http://127.0.0.1:8765/fingerprint"
-IDS_API_TOKEN = "test-secret"
-
 USERS_FILE = Path(__file__).with_name("users.json")
 
+SERVER_LOG_FILE = Path(__file__).with_name("server_logs.jsonl")
+SERVER_LOG_LOCK = threading.Lock()
+
+def log_server_event(event_type, ip, username, details=None):
+    event = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "event_type": event_type,
+        "source_ip": ip,
+        "username": username,
+        "details": details or {}
+    }
+
+    with SERVER_LOG_LOCK:
+        with SERVER_LOG_FILE.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(event) + "\n")
+
+    print(
+        f"[SERVER ALERT] {event_type} | IP={ip} | User={username}",
+        file=sys.stderr,
+        flush=True
+    )
 
 def load_users():
     if USERS_FILE.exists():
@@ -37,11 +53,15 @@ def load_users():
                 "password": "alice",
                 "fingerprint": None,
                 "last_seen_fingerprint": None,
+                "known_ip": None,
+                "last_seen_ip": None,
             },
             "alex": {
                 "password": "alex",
                 "fingerprint": None,
                 "last_seen_fingerprint": None,
+                "known_ip": None,
+                "last_seen_ip": None,
             },
         }
         with USERS_FILE.open("w", encoding="utf-8") as users_file:
@@ -172,53 +192,6 @@ class Server(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
-
-    def get_passive_fingerprint(self):
-        ip, port = self.client_address[:2]
-
-        params = urlencode({
-            "ip": ip,
-            "port": port,
-        })
-
-        url = f"{IDS_API_URL}?{params}"
-
-        request = Request(
-            url,
-            headers={
-                "X-IDS-Token": IDS_API_TOKEN,
-            },
-            method="GET",
-        )
-
-        for attempt in range(3):
-            try:
-                with urlopen(request, timeout=2) as response:
-                    result = json.loads(response.read().decode("utf-8"))
-
-                if result.get("found"):
-                    return result.get("fingerprint")
-
-            except HTTPError as e:
-                if e.code != 404:
-                    print(
-                        f"[IDS] API returned HTTP {e.code}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-
-            except (URLError, TimeoutError, json.JSONDecodeError) as e:
-                print(
-                    f"[IDS] API request failed: {e}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                break
-
-            if attempt < 2:
-                time.sleep(0.1)
-
-        return None
 
     def serve_secure(self):
         session_id = self.get_session_id()
@@ -369,6 +342,26 @@ class Server(BaseHTTPRequestHandler):
 
             user = USERS.get(username)
             if user and user.get("password") == password:
+                client_ip = self.client_address[0]
+                known_ip = user.get("known_ip")
+
+                if known_ip is None:
+                    user["known_ip"] = client_ip
+                elif known_ip != client_ip:
+                    log_server_event(
+                        event_type="IP_MISMATCH",
+                        ip=client_ip,
+                        username=username,
+                        details={
+                            "known_ip": known_ip,
+                            "observed_ip": client_ip,
+                            "severity": "MEDIUM"
+                        }
+                    )
+
+                user["last_seen_ip"] = client_ip
+                save_users()
+
                 token = secrets.token_hex(16)
                 with SESSIONS_LOCK:
                     SESSIONS[token] = {
@@ -397,26 +390,6 @@ class Server(BaseHTTPRequestHandler):
                     timer.cancel()
 
             verdict, payload = self.evaluate(raw)
-
-            # Retrieve the passive TLS fingerprint from the IDS.
-            passive_fingerprint = self.get_passive_fingerprint()
-
-            print("=" * 60)
-            print("[SERVER] PASSIVE TLS FINGERPRINT RECEIVED")
-            print(f"Client IP:    {self.client_address[0]}")
-            print(f"Client Port:  {self.client_address[1]}")
-
-            if passive_fingerprint:
-                print(f"JA4:          {passive_fingerprint.get('ja4')}")
-                print(f"ALPN:         {passive_fingerprint.get('alpn')}")
-                print(f"GREASE:       {passive_fingerprint.get('grease')}")
-                print(f"Cipher Count: {passive_fingerprint.get('n_ciphers')}")
-                print("Status:       Successfully retrieved from IDS")
-            else:
-                print("Status:       No passive fingerprint received")
-
-            print("=" * 60, flush=True)
-
             alerts = [] if verdict == "ALLOW" else [verdict]
 
             # valid payload
