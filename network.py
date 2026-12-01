@@ -13,48 +13,82 @@ import random
 class IDSTopo(Topo):    
     def __init__( self, *args, **kwargs ):
         Topo.__init__( self, *args, **kwargs )
+
+        # Three hosts in a private network
         server = self.addHost('server', ip='10.0.0.1/24')
         ids = self.addHost('ids', ip='10.0.0.2/24')
         device = self.addHost('device', ip='10.0.0.3/24')
-        switch = self.addSwitch('s1')
+        # Switch connecting the three devices
+        s1 = self.addSwitch('s1')
+        # Router that acts as a gateway
         router = self.addHost('gateway', ip='10.0.0.254/24')
+        # Two external hosts that will act as clients
+        ext1 = self.addHost('ext1', ip='10.0.3.1/24')
+        ext2 = self.addHost('ext2', ip='10.0.4.1/24')
+        # A root node that will serve the connections between the VM and mininet
+        root = self.addNode('root', inNamespace=False, ip='10.1.0.1/24')
+        # Switch connecting the two external hosts and the root
+        s2 = self.addSwitch('s2')
 
-        root = self.addNode('root', inNamespace=False, ip='10.0.3.1/24')
-        test = self.addHost('test', ip='10.0.1.1/24')
-        # nat = self.addHost('nat0', cls=NAT, ip='10.0.2.1/24')
-        
-        self.addLink(server, switch)
-        self.addLink(ids, switch)
-        self.addLink(device, switch)
-        self.addLink(switch, router)
-        self.addLink(router, test)
-        # self.addLink(router, nat)
-        self.addLink(router, root)
+        # Connecting the three hosts to the switch
+        self.addLink(server, s1)
+        self.addLink(ids, s1)
+        self.addLink(device, s1)
+        # Connecting the switch and router
+        self.addLink(s1, router)
+        # Connecting the router and the two external clients
+        self.addLink(router, ext1)
+        self.addLink(router, ext2)
+        # Connecting the two external clients and root to the switch
+        self.addLink(ext1, s2)
+        self.addLink(ext2, s2)
+        self.addLink(root, s2)
 
-
+# Initializing the topology
 topo = IDSTopo()
 net = Mininet(topo=topo, controller=Controller)
 net.start()
 
-gw, server, ids, device, test, switch, root = net.get('gateway', 'server', 'ids', 'device', 'test', 's1', 'root')
+# Retrieving all nodes
+gw, server, ids, device, s1, ext1, ext2, root = net.get('gateway', 'server', 'ids', 'device', 's1', 'ext1', 'ext2', 'root')
 
-gw.cmd('sysctl -w net.ipv4.ip_forward=1')
-gw.cmd('ip addr add 10.0.1.254/24 dev gateway-eth1')
-gw.cmd('ip addr add 10.0.3.254/24 dev gateway-eth2')
-# root.cmd('ip addr add 10.0.2.1/24 dev root-eth0')
+# Assign the addresses for each interface of the gateway
+gw.cmd('ip addr add 10.0.3.254/24 dev gateway-eth1')
+gw.cmd('ip addr add 10.0.4.254/24 dev gateway-eth2')
 
+# As external hosts have two connections add interface to connect to root node
+ext1.cmd('ip addr add 10.1.0.2/24 dev ext1-eth1')
+ext2.cmd('ip addr add 10.1.0.3/24 dev ext2-eth1')
+
+# Add default routes for each hosts corresponding to the topology
+# The three private devices all go through gateway
 server.cmd('ip route add default via 10.0.0.254')
 ids.cmd('ip route add default via 10.0.0.254')
 device.cmd('ip route add default via 10.0.0.254')
-test.cmd('ip route add default via 10.0.1.254')
-# nat.cmd('ip route add default via 10.0.2.254')
-# nat.configDefault()
-root.cmd('ip route add 10.0.0.0/24 via 10.0.3.254')
-root.cmd('ip route add 10.0.0.1/24 via 10.0.3.254')
+# Both the external hosts go through the gateway
+ext1.cmd('ip route add default via 10.0.3.254')
+ext2.cmd('ip route add default via 10.0.4.254')
 
-switch.cmd('ovs-ofctl del-flows s1')
-switch.cmd('ovs-ofctl add-flow s1 "priority=0,actions=normal"')
-switch.cmd('ovs-ofctl add-flow s1 "priority=0,actions=output:2,normal"')
+# Enable packet forwarding for gateway and local connections
+gw.cmd('sysctl -w net.ipv4.ip_forward=1')
+
+# Enable it such that ext1 and ext2 acts as proxies
+ext1.cmd('socat TCP-LISTEN:10000,fork,reuseaddr TCP:10.0.0.1:8080 &')
+ext2.cmd('socat TCP-LISTEN:10000,fork,reuseaddr TCP:10.0.0.1:8080 &')
+
+# Establish connection between local and mininet
+root.cmd('socat TCP-LISTEN:8080,fork,reuseaddr TCP:10.1.0.2:10000 &')
+root.cmd('socat TCP-LISTEN:8081,fork,reuseaddr TCP:10.1.0.3:10000 &')
+
+# Configure switch to copy and route all incoming packets to IDS
+s1.cmd('ovs-ofctl del-flows s1')
+s1.cmd('ovs-ofctl add-flow s1 "priority=0,actions=normal"')
+s1.cmd('ovs-ofctl add-flow s1 "priority=0,actions=output:2,normal"')
+
+# Start the server on the server node
+server.cmd('source venv/bin/activate')
+server.cmd('cd serv')
+server.cmd('python3 server.py &')
 
 CLI(net)
 net.stop()
