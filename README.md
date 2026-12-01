@@ -22,7 +22,9 @@
   First, logging in as alice with user ```alice``` and password ```alice``` allows the server to recognize 
   that specific IP and fingerprint to be associated to alice.
 
-  Logging in as alice through port 8081 (different internal IP) logs the entry 
+  In `serv/server_logs.jsonl`, the possible logs are,
+
+  Logging in as alice through port 8081 (different internal IP) logs the entry
   ```json
   {
     "timestamp": "2026-12-01T03:10:25.415291+00:00",
@@ -32,6 +34,7 @@
     "details": {"known_ip": "10.0.3.1", "observed_ip": "10.0.4.1", "severity": "MEDIUM"}
   }
   ```
+  in `serv/server_logs.jsonl`.
 
   Logging in as alice through a different browser logs the entry
   ```json
@@ -77,9 +80,85 @@
   }
 ```
 
+Attempting an SQL injection will log
+```json
+  {
+    "timestamp": "2026-12-01T02:33:32.828999+00:00",
+    "event_type": "SQLI_ATTEMPT",
+    "source_ip": "10.0.3.1",
+    "username": "' OR 1=1--",
+    "details": {
+      "field": "username",
+      "fingerprints": "s&1c",
+      "severity": "HIGH"
+    }
+  }
+```
+
+Attempting an XSS attack will log
+```json
+  {
+    "timestamp": "2026-12-01T02:32:08.750101+00:00",
+    "event_type": "XSS_ATTEMPT",
+    "source_ip": "10.0.3.1",
+    "username": "<script>alert(1)</script>",
+    "details": {
+      "field": "username",
+      "reason": "input contains HTML/script injection",
+      "severity": "HIGH"
+    }
+  }
+```
+
 Logging in as alice through both a different browser and port 8081 (different internal IP) will log both entries.
 
-Running (mallory/low_cipher_count.py) logs the entry
+Running the [curl script](mallory/curl_cffi_atl.py) logs the entry
+```json
+  {
+    "timestamp": "2026-12-01T00:08:06.972022",
+    "event_type": "FINGERPRINT_MISMATCH",
+    "source_ip": "10.0.3.1",
+    "username": "alice",
+    "details": {
+      "severity": "MEDIUM",
+      "description": "Browser fingerprint differs from user's known fingerprint",
+      "known_fingerprint": {
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+        "platform": "Windows",
+        "lang": "en-CA",
+        "tz": "America/Toronto",
+        "screen": {
+          "w": 1536,
+          "h": 864,
+          "dpr": 1.25,
+          "depth": 24
+        },
+        "cores": 16,
+        "touch": 0,
+        "webdriver": false
+      },
+      "observed_fingerprint": {
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "platform": "Windows",
+        "lang": "en-US",
+        "tz": "America/Toronto",
+        "screen": {
+          "w": 1920,
+          "h": 1080,
+          "dpr": 1,
+          "depth": 24
+        },
+        "cores": 8,
+        "touch": 0,
+        "webdriver": false
+      }
+    }
+  }
+```
+
+In `ids_logs.jsonl`, the possible logs are,
+
+Running the [low_cipher_count script](mallory/low_cipher_count.py) logs the entry
 ```json
   {
     "timestamp": "2026-11-30T22:07:48.248575",
@@ -94,4 +173,73 @@ Running (mallory/low_cipher_count.py) logs the entry
   }
 ```
 
+Running the [outdated_tls script](mallory/outdates_tls.py) logs the entry
+```json
+  {
+    "timestamp": "2026-11-30T23:48:57.751258",
+    "event_type": "LOW_TLS_CIPHER_COUNT",
+    "source_ip": "10.0.3.1",
+    "source_port": 33240,
+    "details": {
+      "cipher_count": 1,
+      "threshold": 2,
+      "severity": "LOW"
+    }
+  }
+```
 
+Running the [naive_login script](mallory/naive_login.py) logs the entry
+```json
+  {
+    "timestamp": "2026-12-01T00:12:50.434715",
+    "event_type": "MISSING_FINGERPRINT",
+    "source_ip": "10.0.3.1",
+    "username": "alice",
+    "details": "No JS POST request received within 10 s"
+  }
+```
+
+Running the [tls_flood script](mallory/tls_flood.py) could possibly log three entries 
+depending on the frequency. The three entries are
+```json
+  {
+    "timestamp": "2026-11-30T22:41:28.803053",
+    "event_type": "TLS_CONNECTION_RATE_SUSPICIOUS",
+    "source_ip": "10.0.3.1",
+    "source_port": 60866,
+    "details": {
+      "tls_connections": 20,
+      "threshold": 20,
+      "window_seconds": 20,
+      "severity": "SUSPICIOUS"
+    }
+  }
+```
+```json
+  {
+    "timestamp": "2026-11-30T22:41:29.164988",
+    "event_type": "TLS_CONNECTION_RATE_HIGH_ACTIVITY",
+    "source_ip": "10.0.3.1",
+    "source_port": 60926,
+    "details": {
+      "tls_connections": 50,
+      "threshold": 50,
+      "window_seconds": 20,
+      "severity": "HIGH_ACTIVITY"
+    }
+  }
+```
+```json
+  {
+    "timestamp": "2026-11-30T22:41:29.767507",
+    "event_type": "TLS_CONNECTION_RATE_POTENTIALLY_MALICIOUS",
+    "source_ip": "10.0.3.1",
+    "source_port": 32794,
+    "details": {
+      "tls_connections": 100,
+      "threshold": 100,
+      "window_seconds": 20,
+      "severity": "POTENTIALLY_MALICIOUS"
+    }
+  }
+```
