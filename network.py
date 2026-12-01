@@ -91,7 +91,7 @@ ext2.cmd('source venv/bin/activate')
 
 # Starting IDS program on ids
 ids.cmd('source venv/bin/activate')
-ids.cmd('python3 ids.py &')
+ids.cmd('python3 ids.py --iface ids-eth0 &')
 
 # Start the server on the server node
 server.cmd('source venv/bin/activate')

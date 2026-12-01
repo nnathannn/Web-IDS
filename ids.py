@@ -95,7 +95,7 @@ LOG_LOCK = threading.Lock()
 
 def log_event(event_type, ip, port, details=None):
     event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now().isoformat(),
         "event_type": event_type,
         "source_ip": ip,
         "source_port": port,
