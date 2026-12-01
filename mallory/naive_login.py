@@ -1,7 +1,7 @@
 from curl_cffi import requests
 
 
-BASE_URL = "https://localhost:8080"
+BASE_URL = "https://10.0.0.1:8080"
 USERNAME = "alice"
 PASSWORD = "alice"
 

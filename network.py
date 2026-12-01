@@ -85,10 +85,21 @@ s1.cmd('ovs-ofctl del-flows s1')
 s1.cmd('ovs-ofctl add-flow s1 "priority=0,actions=normal"')
 s1.cmd('ovs-ofctl add-flow s1 "priority=0,actions=output:2,normal"')
 
+# Start both external hosts in the virtual environment
+ext1.cmd('source venv/bin/activate')
+ext2.cmd('source venv/bin/activate')
+
+# Starting IDS program on ids
+ids.cmd('source venv/bin/activate')
+ids.cmd('python3 ids.py &')
+
 # Start the server on the server node
 server.cmd('source venv/bin/activate')
 server.cmd('cd serv')
 server.cmd('python3 server.py &')
+# server.cmd('xterm -hold -e "python3 server.py" &')
 
-CLI(net)
-net.stop()
+try:
+    CLI(net)
+finally:
+    net.stop()
