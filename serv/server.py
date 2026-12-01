@@ -264,6 +264,7 @@ class Server(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
 
         if self.path == "/login":
+            client_ip = self.client_address[0]
             params = parse_qs(raw.decode("utf-8"))
             username = params.get("username", [""])[0]
             password = params.get("password", [""])[0]
@@ -272,77 +273,52 @@ class Server(BaseHTTPRequestHandler):
             is_xss_user = is_xss(username)
             is_xss_pswd = is_xss(password)
             if is_sqli_user["is_sqli"]:
-                print(
-                    f"Suspicious input from IP {self.client_address}:",
-                    file=sys.stderr,
-                    flush=True,
+                log_server_event(
+                    event_type="SQLI_ATTEMPT",
+                    ip=client_ip,
+                    username=username or "unknown",
+                    details={
+                        "field": "username",
+                        "fingerprints": is_sqli_user["fingerprint"],
+                        "severity": "HIGH"
+                    }
                 )
-                print(
-                    f"Detected SQLi attempt in username: {username}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                print(f"Detected fingerprints:", file=sys.stderr, flush=True)
-                for ch in is_sqli_user["fingerprint"]:
-                    print(
-                        f"  {ch}: {SQLI_FLAGS.get(ch, 'unknown')}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
             if is_sqli_pswd["is_sqli"]:
-                print(
-                    f"Suspicious input from IP {self.client_address}:",
-                    file=sys.stderr,
-                    flush=True,
+                log_server_event(
+                    event_type="SQLI_ATTEMPT",
+                    ip=client_ip,
+                    username=username or "unknown",
+                    details={
+                        "field": "password",
+                        "fingerprints": is_sqli_pswd["fingerprint"],
+                        "severity": "HIGH"
+                    }
                 )
-                print(
-                    f"Detected SQLi attempt in password: {password}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                print(f"Detected fingerprints:", file=sys.stderr, flush=True)
-                for ch in is_sqli_pswd["fingerprint"]:
-                    print(
-                        f"  {ch}: {SQLI_FLAGS.get(ch, 'unknown')}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
             if is_xss_user["is_xss"]:
-                print(
-                    f"Suspicious input from IP {self.client_address}:",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                print(
-                    f"Detected XSS attack attempt in username: {username}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                print(
-                    f"Reason: {XSS_FLAGS[is_xss_user['flag']]}",
-                    file=sys.stderr,
-                    flush=True,
+                log_server_event(
+                    event_type="XSS_ATTEMPT",
+                    ip=client_ip,
+                    username=username or "unknown",
+                    details={
+                        "field": "username",
+                        "reason": XSS_FLAGS[is_xss_user["flag"]],
+                        "severity": "HIGH"
+                    }
                 )
             if is_xss_pswd["is_xss"]:
-                print(
-                    f"Suspicious input from IP {self.client_address}:",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                print(
-                    f"Detected XSS attack attempt in password: {password}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                print(
-                    f"Reason: {XSS_FLAGS[is_xss_pswd['flag']]}",
-                    file=sys.stderr,
-                    flush=True,
+                log_server_event(
+                    event_type="XSS_ATTEMPT",
+                    ip=client_ip,
+                    username=username or "unknown",
+                    details={
+                        "field": "password",
+                        "reason": XSS_FLAGS[is_xss_pswd["flag"]],
+                        "severity": "HIGH"
+                    }
                 )
 
             user = USERS.get(username)
             if user and user.get("password") == password:
-                client_ip = self.client_address[0]
                 known_ip = user.get("known_ip")
 
                 if known_ip is None:
@@ -407,6 +383,21 @@ class Server(BaseHTTPRequestHandler):
                     user["fingerprint"] = fingerprint
                 elif known_fingerprint != fingerprint:
                     alerts.append("FINGERPRINT_MISMATCH")
+                    log_server_event(
+                        event_type="FINGERPRINT_MISMATCH",
+                        ip=self.client_address[0],
+                        username=s["user"],
+                        details={
+                            "severity": "MEDIUM",
+                            "description": (
+                                "Browser fingerprint differs from "
+                                "user's known fingerprint"
+                            ),
+                            "known_fingerprint": known_fingerprint,
+                            "observed_fingerprint": fingerprint
+                        }
+                    )
+
                     if verdict == "ALLOW":
                         verdict = "FINGERPRINT_MISMATCH"
 
