@@ -15,6 +15,7 @@ FP_POST_TIMEOUT = 10
 USERS_FILE = Path(__file__).with_name("users.json")
 
 SERVER_LOG_FILE = Path(__file__).with_name("server_logs.jsonl")
+# protects server log against concurrent access
 SERVER_LOG_LOCK = threading.Lock()
 
 def log_server_event(event_type, ip, username, details=None):
@@ -36,17 +37,21 @@ def log_server_event(event_type, ip, username, details=None):
         flush=True
     )
 
+# loads users.json into memory (USERS dictionary)
 def load_users():
     if USERS_FILE.exists():
+        # loads file if exists
         with USERS_FILE.open(encoding="utf-8") as users_file:
             contents = users_file.read()
         users = json.loads(contents) if contents.strip() else {}
     else:
+        # creates new dictionary otherwise
         users = {}
 
     if not isinstance(users, dict):
         raise ValueError("users.json must contain a JSON object")
 
+    # default users
     if not users:
         users = {
             "alice": {
@@ -64,6 +69,7 @@ def load_users():
                 "last_seen_ip": None,
             },
         }
+        # write to json file
         with USERS_FILE.open("w", encoding="utf-8") as users_file:
             json.dump(users, users_file, indent=2)
             users_file.write("\n")
@@ -71,11 +77,13 @@ def load_users():
     return users
 
 
-USERS = load_users()
-SESSIONS = {}
+USERS = load_users() # users dictionary
+SESSIONS = {} # session dictionary
+# protects session dictionary against concurrent access
 SESSIONS_LOCK = threading.Lock()
 
 
+# runs after FP post timeout; reports suspicious activity to log
 def report_missing_fingerprint(session_id, nonce, client_address):
     with SESSIONS_LOCK:
         session = SESSIONS.get(session_id)
@@ -96,6 +104,7 @@ def report_missing_fingerprint(session_id, nonce, client_address):
     )
 
 
+# save USERS to json file
 def save_users():
     with USERS_FILE.open("w", encoding="utf-8") as users_file:
         json.dump(USERS, users_file, indent=2)
@@ -193,16 +202,20 @@ class Server(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    # serves /secure, sets nonce and timer
     def serve_secure(self):
         session_id = self.get_session_id()
         with SESSIONS_LOCK:
             session = SESSIONS.get(session_id)
+            # user should be logged in before accessing /secure
             if session:
                 old_timer = session.get("fp_timer")
+                # generate nonce for collector.js
                 nonce = secrets.token_hex(16)
                 session["nonce"] = nonce
                 session["nonce_exp"] = time.time() + NONCE_TTL
                 session["fp_request_received"] = False
+                # set timer for FP POST timeout
                 timer = threading.Timer(
                     FP_POST_TIMEOUT,
                     report_missing_fingerprint,
@@ -213,10 +226,13 @@ class Server(BaseHTTPRequestHandler):
             else:
                 old_timer = None
 
+        # redirect to /login if not logged in
         if not session:
             return self.redirect("/login")
+        # if there was an old timer still active cancel it
         if old_timer:
             old_timer.cancel()
+        # serve secure page
         self.send_html(SECURE_HTML.replace("{nonce}", nonce))
         timer.start()
 
@@ -240,6 +256,7 @@ class Server(BaseHTTPRequestHandler):
         if self.path == "/login":
             self.send_html(LOGIN_HTML)
         elif self.path == "/collector.js":
+            # sends collector.js
             with open("collector.js", "rb") as f:
                 data = f.read()
             self.send_response(200)
@@ -248,6 +265,7 @@ class Server(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
         elif self.path == "/logout":
+            # cleans up session and log out
             with SESSIONS_LOCK:
                 session = SESSIONS.pop(self.get_session_id(), None)
                 timer = session.get("fp_timer") if session else None
@@ -268,6 +286,8 @@ class Server(BaseHTTPRequestHandler):
             params = parse_qs(raw.decode("utf-8"))
             username = params.get("username", [""])[0]
             password = params.get("password", [""])[0]
+
+            # checks for injection attacks
             is_sqli_user = is_sql_injection(username)
             is_sqli_pswd = is_sql_injection(password)
             is_xss_user = is_xss(username)
@@ -317,13 +337,16 @@ class Server(BaseHTTPRequestHandler):
                     }
                 )
 
+            # authenticate user
             user = USERS.get(username)
             if user and user.get("password") == password:
                 known_ip = user.get("known_ip")
 
                 if known_ip is None:
+                    # assigns known IP on first login
                     user["known_ip"] = client_ip
                 elif known_ip != client_ip:
+                    # reports IP mismatch with known IP
                     log_server_event(
                         event_type="IP_MISMATCH",
                         ip=client_ip,
@@ -336,8 +359,10 @@ class Server(BaseHTTPRequestHandler):
                     )
 
                 user["last_seen_ip"] = client_ip
+                # updates users.json
                 save_users()
 
+                # generate session cookie
                 token = secrets.token_hex(16)
                 with SESSIONS_LOCK:
                     SESSIONS[token] = {
@@ -355,6 +380,7 @@ class Server(BaseHTTPRequestHandler):
                     status=401,
                 )
 
+        # receive JS FP POST
         elif self.path == "/fp":
             s = self.session()
             if s:
@@ -363,6 +389,7 @@ class Server(BaseHTTPRequestHandler):
                     s["fp_timer"] = None
                     s["fp_request_received"] = True
                 if timer:
+                    # cancel timeout timer
                     timer.cancel()
 
             verdict, payload = self.evaluate(raw)
@@ -380,9 +407,11 @@ class Server(BaseHTTPRequestHandler):
                 user = USERS[s["user"]]
                 known_fingerprint = user.get("fingerprint")
                 if known_fingerprint is None:
+                    # assigns known fingerprint on first login
                     user["fingerprint"] = fingerprint
                 elif known_fingerprint != fingerprint:
                     alerts.append("FINGERPRINT_MISMATCH")
+                    # logs fingerprint mismatch
                     log_server_event(
                         event_type="FINGERPRINT_MISMATCH",
                         ip=self.client_address[0],
@@ -405,6 +434,7 @@ class Server(BaseHTTPRequestHandler):
                 save_users()
 
             if alerts:
+                # prints all alerts
                 username = s["user"] if s else "unknown"
                 print(
                     f"Suspicious fingerprint from IP {self.client_address} "
@@ -415,7 +445,9 @@ class Server(BaseHTTPRequestHandler):
                 )
             self.send_json({"verdict": verdict})
 
+    # evaluate JS POST payload, returns the payload and verdict
     def evaluate(self, raw):
+        # sanity checks
         s = self.session()
         if not s:
             return "NO_SESSION_FOUND", None
@@ -430,6 +462,7 @@ class Server(BaseHTTPRequestHandler):
         s["nonce"], s["nonce_exp"] = None, 0
         sent = payload.get("nonce")
 
+        # verify nonce
         if not expected or time.time() > exp:
             return "EXPIRED_NONCE", payload
         if not isinstance(sent, str) or not secrets.compare_digest(
@@ -437,8 +470,10 @@ class Server(BaseHTTPRequestHandler):
         ):
             return "BAD_NONCE", payload
         if payload.get("webdriver") is True:
+            # detects automation (e.g., selenium)
             return "AUTOMATION", payload
         if payload.get("ua") != self.headers.get("User-Agent"):
+            # detects mismatch between UA in payload and UA in HTTP header
             return "UA_MISMATCH", payload
         return "ALLOW", payload
 
