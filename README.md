@@ -11,6 +11,7 @@
   external network. Outside of the network there are two external hosts that can act as clients for the 
   server. Finally, the two external hosts are connected to a root node as a bridge to the VM.
 
+  The server and IDS are labelled server and ids respectively. The external hosts are labelled ext1 and ext2.
   The IP of the server will be `10.0.0.1`. The IP of the two external hosts will be `10.0.3.1` and `10.0.4.1`
   respectively.
 
