@@ -8,7 +8,7 @@ from libinjection import is_sql_injection, is_xss
 from pathlib import Path
 import sys
 
-PORT = 8080
+PORT = 443
 NONCE_TTL = 10
 FP_POST_TIMEOUT = 10
 

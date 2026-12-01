@@ -16,8 +16,8 @@ def main():
     )
 
     parser.add_argument("--host", default="10.0.0.1")
-    parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--count", type=int, default=100)
+    parser.add_argument("--port", type=int, default=443)
+    parser.add_argument("--count", type=int, default=60)
     parser.add_argument("--interval", type=float, default=0.01)
 
     args = parser.parse_args()

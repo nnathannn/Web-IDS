@@ -24,7 +24,7 @@ def create_client_hello():
 
 
 try:
-    with socket.create_connection(("127.0.0.1", 8080)) as sock:
+    with socket.create_connection(("10.0.0.1", 443)) as sock:
         sock.sendall(create_client_hello())
         print("Sent crafted TLS 1.1 ClientHello")
 

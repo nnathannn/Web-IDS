@@ -22,7 +22,7 @@ def create_client_hello():
     return b"\x16\x03\x03" + struct.pack("!H", len(handshake)) + handshake
 
 try:
-    with socket.create_connection(("127.0.0.1", 8080)) as sock:
+    with socket.create_connection(("10.0.0.1", 443)) as sock:
         sock.sendall(create_client_hello())
         print("Sent ClientHello with only one cipher suite")
 

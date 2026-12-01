@@ -73,8 +73,8 @@ ext2.cmd('ip route add default via 10.0.4.254')
 gw.cmd('sysctl -w net.ipv4.ip_forward=1')
 
 # Enable it such that ext1 and ext2 acts as proxies
-ext1.cmd('socat TCP-LISTEN:10000,fork,reuseaddr TCP:10.0.0.1:8080 &')
-ext2.cmd('socat TCP-LISTEN:10000,fork,reuseaddr TCP:10.0.0.1:8080 &')
+ext1.cmd('socat TCP-LISTEN:10000,fork,reuseaddr TCP:10.0.0.1:443 &')
+ext2.cmd('socat TCP-LISTEN:10000,fork,reuseaddr TCP:10.0.0.1:443 &')
 
 # Establish connection between local and mininet
 root.cmd('socat TCP-LISTEN:8080,fork,reuseaddr TCP:10.1.0.2:10000 &')
