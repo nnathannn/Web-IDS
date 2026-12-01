@@ -7,8 +7,8 @@ import ssl
 import time
 
 # to show TLS_CONNECTION_RATE_SUSPICIOUS: run python3 mallory/tls_flood.py --count 25 
-# to show TLS_CONNECTION_RATE_HIGH_ACTIVITY: run python3 mallory/tls_flood.py --count 55 
-# to show TLS_CONNECTION_RATE_POTENTIALLY_MALICIOUS: run python3 mallory/tls_flood.py --count 105
+# to show TLS_CONNECTION_RATE_HIGH_ACTIVITY: run python3 mallory/tls_flood.py --count 45 
+# to show TLS_CONNECTION_RATE_POTENTIALLY_MALICIOUS: run python3 mallory/tls_flood.py --count 65
 
 def main():
     parser = argparse.ArgumentParser(

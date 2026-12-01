@@ -82,8 +82,8 @@ TLS_WINDOW = 20
 
 TLS_THRESHOLDS = {
     20: "SUSPICIOUS",
-    50: "HIGH_ACTIVITY",
-    100: "POTENTIALLY_MALICIOUS"
+    40: "HIGH_ACTIVITY",
+    60: "POTENTIALLY_MALICIOUS"
 }
 
 tls_connections = defaultdict(deque)
