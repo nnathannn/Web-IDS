@@ -12,11 +12,12 @@
   server. Finally, the two external hosts are connected to a root node as a bridge to the VM.
 
 ## Setting up 
-  To setup the mininet topology, run ```sudo python3 network.py```. Running this script initializes the
-  topology in mininet. Furthermore, it also starts the server and IDS on their corresponding devices in
-  the background. To test any functionality, you can simply access the server through 
-  ```https://{{ VM IP Address }}:8080```. Additionally, accessing through the 8081 port will connect to
-  the server using a different host inside the mininet, effectively using a different IP address.
+  In the virtual machine, ensure that there is a host-only network adapter. To setup the mininet topology,
+  run ```sudo python3 network.py```. Running this script initializes the topology in mininet. Furthermore, 
+  it also starts the server and IDS on their corresponding devices in the background. To test any 
+  functionality, you can simply access the server through ```https://{{ VM IP Address }}:8080```. 
+  Additionally, accessing through the 8081 port will connect to the server using a different host inside 
+  the mininet, effectively using a different IP address.
 
 ## Test Cases
   First, logging in as alice with user ```alice``` and password ```alice``` allows the server to recognize 
