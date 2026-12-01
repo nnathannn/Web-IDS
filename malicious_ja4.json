@@ -34,6 +34,21 @@
       "ja4": "t12i010000_ba72b8082249_e3b0c44298fc",
       "source": "mallory/low_cipher_count.py",
       "description": "Low Cipher Count TLS fingerprint observed in low_cipher_count attack test"
+    },
+    {
+      "ja4": "t13i2811h2_257f3020b3a2_cbb9361b6bf9",
+      "source": "mallory/naive_login.py",
+      "description": "Naive login TLS fingerprint through Mininet"
+    },
+    {
+      "ja4": "t13i2811h2_257f3020b3a2_6711d08466de",
+      "source": "mallory/naive_login.py",
+      "description": "Naive login TLS fingerprint through Mininet"
+    },
+    {
+      "ja4": "t13i1516h2_8daaf6152771_b0da82dd1658",
+      "source": "mallory/curl_cffi_atk.py",
+      "description": "Naive login TLS fingerprint through Mininet"
     }
   ]
 }
