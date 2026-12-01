@@ -87,7 +87,9 @@ s1.cmd('ovs-ofctl add-flow s1 "priority=0,actions=output:2,normal"')
 
 # Start both external hosts in the virtual environment
 ext1.cmd('source venv/bin/activate')
+ext1.cmd('cd mallory')
 ext2.cmd('source venv/bin/activate')
+ext2.cmd('cd mallory')
 
 # Starting IDS program on ids
 ids.cmd('source venv/bin/activate')
