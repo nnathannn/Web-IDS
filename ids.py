@@ -150,6 +150,21 @@ def detect_tls_version(ch, ip, port):
             }
         )
 
+def detect_low_cipher_count(ch, ip, port):
+    cipher_count = len(ch.get("ciphers", []))
+
+    if cipher_count <= 2:
+        log_event(
+            event_type=f"LOW_TLS_CIPHER_COUNT",
+            ip=ip,
+            port=port,
+            details={
+                "cipher_count": cipher_count,
+                "threshold": 2,
+                "severity": "LOW"
+            }
+        )
+
 def detect_tls_connection_rate(ip, port):
     now = time.time()
 
@@ -261,6 +276,7 @@ def on_packet(packet):
         check_malicious_ja4(fingerprint, ip, packet[TCP].sport)
         detect_tls_connection_rate(ip, packet[TCP].sport)
         detect_tls_version(ch, ip, packet[TCP].sport)
+        detect_low_cipher_count(ch, ip, packet[TCP].sport)
 
         print(
             f"[IDS] ClientHello detected | "

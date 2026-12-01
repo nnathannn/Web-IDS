@@ -29,6 +29,11 @@
       "ja4": "t11i010000_ba72b8082249_e3b0c44298fc",
       "source": "mallory/outdated_tls.py",
       "description": "Outdated TLS Version fingerprint observed in outdated_tls attack test"
+    },
+    {
+      "ja4": "t12i010000_ba72b8082249_e3b0c44298fc",
+      "source": "mallory/low_cipher_count.py",
+      "description": "Low Cipher Count TLS fingerprint observed in low_cipher_count attack test"
     }
   ]
 }
