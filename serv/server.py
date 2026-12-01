@@ -114,6 +114,18 @@ def save_users():
 LOGIN_HTML = """
 <!DOCTYPE html>
 <html>
+<head>
+  <style>
+    body {
+      background-image: url('/background_neutral.jpeg');
+      background-size: contain;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-attachment: fixed;
+      min-height: 100vh;
+    }
+  </style>
+</head>
 <body>
   <h2>Login</h2>
   <form method="POST" action="/login">
@@ -128,6 +140,18 @@ LOGIN_HTML = """
 SECURE_HTML = """
 <!DOCTYPE html>
 <html>
+<head>
+  <style>
+    body {
+      background-image: url('/background_secure.jpeg');
+      background-size: contain;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-attachment: fixed;
+      min-height: 100vh;
+    }
+  </style>
+</head>
 <body>
   <h2>Secure Area</h2>
   <p>Welcome!</p>
@@ -255,6 +279,23 @@ class Server(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/login":
             self.send_html(LOGIN_HTML)
+        elif self.path in (
+            "/background_neutral.jpeg",
+            "/background_secure.jpeg"
+        ):
+            image_name = self.path.lstrip("/")
+            image_path = Path(__file__).with_name(image_name)
+
+            if image_path.exists():
+                data = image_path.read_bytes()
+
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_error(404)
         elif self.path == "/collector.js":
             # sends collector.js
             with open("collector.js", "rb") as f:
