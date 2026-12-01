@@ -15,7 +15,7 @@ def main():
         description="Generate multiple TLS connections for IDS testing"
     )
 
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="10.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--interval", type=float, default=0.01)
