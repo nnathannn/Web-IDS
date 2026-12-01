@@ -17,13 +17,18 @@
     },
     {
       "ja4": "t13d2712h2_b4f9224df7c1_cbb9361b6bf9",
-      "source": "mallory/naive_attack.py",
-      "description": "Naive attack TLS fingerprint with padding extension"
+      "source": "mallory/naive_login.py",
+      "description": "Naive login TLS fingerprint with padding extension"
     },
     {
       "ja4": "t13d2712h2_b4f9224df7c1_6711d08466de",
-      "source": "mallory/naive_attack.py",
-      "description": "Naive attack TLS fingerprint with pre_shared_key extension"
+      "source": "mallory/naive_login.py",
+      "description": "Naive login TLS fingerprint with pre_shared_key extension"
+    },
+    {
+      "ja4": "t11i010000_ba72b8082249_e3b0c44298fc",
+      "source": "mallory/outdated_tls.py",
+      "description": "Outdated TLS Version fingerprint observed in outdated_tls attack test"
     }
   ]
 }

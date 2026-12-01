@@ -111,6 +111,45 @@ def log_event(event_type, ip, port, details=None):
         flush=True
     )
 
+def detect_tls_version(ch, ip, port):
+    versions = ch.get("versions", [])
+
+    if not versions:
+        legacy_version = ch.get("version")
+        if legacy_version is not None:
+            versions = [legacy_version]
+
+    if not versions:
+        return
+
+    outdated_versions = {
+        0x0300: "SSL 3.0",
+        0x0301: "TLS 1.0",
+        0x0302: "TLS 1.1"    
+    }
+
+    offered_outdated = [
+        outdated_versions[v]
+        for v in versions
+        if v in outdated_versions
+    ]
+
+    modern_versions = {0x0303, 0x0304}
+    if offered_outdated and not any(v in modern_versions for v in versions):
+        log_event(
+            event_type="OUTDATED_TLS_VERSION",
+            ip=ip,
+            port=port,
+            details={
+                "offered_versions": [
+                    outdated_versions.get(v, hex(v))
+                    for v in versions
+                ],
+                "outdated_versions": offered_outdated,
+                "severity": "MEDIUM"
+            }
+        )
+
 def detect_tls_connection_rate(ip, port):
     now = time.time()
 
@@ -219,13 +258,9 @@ def on_packet(packet):
             n_ciphers=len(ch["ciphers"])
         )
 
-        check_malicious_ja4(
-            fingerprint,
-            ip,
-            packet[TCP].sport
-        )
-
+        check_malicious_ja4(fingerprint, ip, packet[TCP].sport)
         detect_tls_connection_rate(ip, packet[TCP].sport)
+        detect_tls_version(ch, ip, packet[TCP].sport)
 
         print(
             f"[IDS] ClientHello detected | "
@@ -273,11 +308,27 @@ def client_parse_hello(payload: bytes):
         # gets all offered ciphers, goes up by 2 since each cipher is 2 bytes long
         ciphers = [u16(payload, p + i) for i in range(0, cipher_suite_len, 2)]
 
-        p += cipher_suite_len # skip past the ciphers portion of package
-        p += 1 + payload[p] # skip to the extensions len
+        p += cipher_suite_len
 
-        extensions_len = u16(payload, p)
-        p += 2 # move past extensions_len to get to first extension
+        # Skip compression methods
+        if p >= len(payload):
+            return None
+
+        p += 1 + payload[p]
+
+        # Extensions are optional in TLS ClientHello
+        if p == len(payload):
+            extensions_len = 0
+        else:
+            if p + 2 > len(payload):
+                return None
+
+            extensions_len = u16(payload, p)
+            p += 2
+
+        # Check that the extensions fit inside the payload
+        if p + extensions_len > len(payload):
+            return None
 
         # p + extensions_len is when packet should end, but have a safeguard for in case packet got truncated
         if p + extensions_len > len(payload):
