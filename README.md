@@ -1,21 +1,9 @@
-# CSCD58 Assignment 3 
+# Web IDS
 
 ## Group Details
 - Nathanael Kevin Sitepu - 1011269510
 - Christopher Lee - 1009161764
 - Bobby Adi Salim - 1010110684
-
-### Contribution Details:
-
-- **Kevin**: 
-  - Created the mininet topology which includes: segregated private network topology, port mirroring,
-    routing tables, port forwarding to enable connection between mininet and personal devices.
-
- **Chris**: 
-  - 
-
-- **Bobby**:
-  - 
 
 ## Topology
   The topology of this project consists of a private network with a server, private device, and the IDS.
@@ -31,5 +19,17 @@
   the server using a different host inside the mininet, effectively using a different IP address.
 
 ## Test Cases
+  First, logging in as alice with user ```alice``` and password ```alice``` allows the server to recognize 
+  that specific IP and fingerprint to be associated to alice.
+
+  Logging in as alice through port 8081 (different internal IP) logs the entry 
+  ```json
+  {
+    "timestamp": "2026-12-01T03:10:25.415291+00:00",
+    "event_type": "IP_MISMATCH",
+    "source_ip": "10.0.4.1",
+    "username": "alice",
+    "details": {"known_ip": "10.0.3.1", "observed_ip": "10.0.4.1", "severity": "MEDIUM"}
+  }```
 
 
