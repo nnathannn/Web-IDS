@@ -442,28 +442,10 @@ class Server(BaseHTTPRequestHandler):
             return "UA_MISMATCH", payload
         return "ALLOW", payload
 
-
-class LogServer(HTTPServer):
-    def get_request(self):
-        newsocket, fromaddr = super().get_request()
-        methods = [
-            attr
-            for attr in dir(newsocket)
-            if callable(getattr(newsocket, attr)) and not attr.startswith("__")
-        ]
-        # print(type(newsocket))
-        # print(methods)
-        # print(fromaddr)
-        # print(newsocket.version())
-        # print(newsocket.cipher())
-        # print(newsocket.shared_ciphers())
-        return newsocket, fromaddr
-
-
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.load_cert_chain(certfile="cert.pem", keyfile="key.pem")
 
-server = LogServer(("", PORT), Server)
+server = HTTPServer(("", PORT), Server)
 print(f"Serving on port {PORT}")
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
