@@ -11,8 +11,10 @@ from datetime import datetime, timezone
 
 from scapy.all import IP, TCP, Raw, sniff
 
+# gets the path for "DB" with the stored malicious JA4 fingerprints
 MALICIOUS_DB_FILE = Path(__file__).with_name("malicious_ja4.json")
 
+ # opens "DB" and gets malicious JA4 fingerprints so that we can compare to each read fingerprint
 def load_malicious_ja4():
     try:
         with MALICIOUS_DB_FILE.open("r", encoding="utf-8") as file:
@@ -44,9 +46,11 @@ def load_malicious_ja4():
 
 MALICIOUS_JA4 = load_malicious_ja4()
 
+# tracks malicious JA4 fingerprints that have already triggered an alert from our attacks
 malicious_ja4_alerted = set()
 MALICIOUS_JA4_LOCK = threading.Lock()
 
+# compares received fingerprint to list of known malicious fingerprints
 def check_malicious_ja4(fingerprint, ip, port):
     ja4_value = fingerprint.get("ja4")
 
@@ -78,21 +82,27 @@ def check_malicious_ja4(fingerprint, ip, port):
         }
     )
 
+# sets 20s rolling window for flooding
 TLS_WINDOW = 20
 
+# thresholds for number of packets read
 TLS_THRESHOLDS = {
     20: "SUSPICIOUS",
     40: "HIGH_ACTIVITY",
     60: "POTENTIALLY_MALICIOUS"
 }
 
+# stores ClientHello timestamps per IP for connection-rate detection
 tls_connections = defaultdict(deque)
+
+# tracks which thresholds reached per
 tls_alerted = defaultdict(set)
 TLS_LOCK = threading.Lock()
 
 LOG_FILE = Path(__file__).with_name("ids_logs.jsonl")
 LOG_LOCK = threading.Lock()
 
+# function for writing to log for an event based off type, ip, port, severity, etc
 def log_event(event_type, ip, port, details=None):
     event = {
         "timestamp": datetime.now().isoformat(),
@@ -111,6 +121,9 @@ def log_event(event_type, ip, port, details=None):
         flush=True
     )
 
+# check if TLS versions from ClientHello are outdated
+# gets versions field from ch, if none exist default to version
+# compare to outdated versions and logs if no moderns are included
 def detect_tls_version(ch, ip, port):
     versions = ch.get("versions", [])
 
@@ -150,6 +163,7 @@ def detect_tls_version(ch, ip, port):
             }
         )
 
+# get cipher count from ch, and logs if count is <= 2
 def detect_low_cipher_count(ch, ip, port):
     cipher_count = len(ch.get("ciphers", []))
 
@@ -165,22 +179,24 @@ def detect_low_cipher_count(ch, ip, port):
             }
         )
 
+# rolling window of TLS_WINDOW = 20s, removing timestamps that are outside of the range
+# if a certain amount of packets read, logs with severity threshold
 def detect_tls_connection_rate(ip, port):
     now = time.time()
 
     with TLS_LOCK:
         attempts = tls_connections[ip]
 
-        # Remove connections older than TLS_WINDOW seconds
+        # remove timestamps older than TLS_WINDOW seconds
         while attempts and now - attempts[0] > TLS_WINDOW:
             attempts.popleft()
 
-        # Record the new ClientHello
+        # record the new ClientHello
         attempts.append(now)
 
         count = len(attempts)
 
-        # Check each threshold
+        # check each threshold
         triggered = []
 
         for threshold, severity in TLS_THRESHOLDS.items():
@@ -188,12 +204,12 @@ def detect_tls_connection_rate(ip, port):
                 tls_alerted[ip].add(threshold)
                 triggered.append((threshold, severity))
 
-        # Reset thresholds once activity drops below them
+        # reset thresholds once activity drops below them
         for threshold in list(tls_alerted[ip]):
             if count < threshold:
                 tls_alerted[ip].discard(threshold)
 
-    # Log outside the lock
+    # log if reach threshold
     for threshold, severity in triggered:
         log_event(
             event_type=f"TLS_CONNECTION_RATE_{severity}",
@@ -209,15 +225,23 @@ def detect_tls_connection_rate(ip, port):
 
     return count
 
+# temp stores ch data until all bytes arrived
 pending = {}
+
+# records arrival to remove stale data
 pending_times = {}
 
+# max time to retain incomplete data
 PENDING_TTL = 10
+
+# prevent excessive memory consumption
 MAX_PENDING_SIZE = 65536
 
+# process received packets to send so it can be parsed, and turned to JA4 fingerprint
 def on_packet(packet):
     now = time.time()
 
+    # removes expired
     expired = [
         key for key, timestamp in pending_times.items()
         if now - timestamp > PENDING_TTL
@@ -227,6 +251,7 @@ def on_packet(packet):
         pending.pop(key, None)
         pending_times.pop(key, None)
 
+    # ignore packets that don't have necessary info
     if not (IP in packet and TCP in packet and Raw in packet):
         return
 
@@ -248,13 +273,13 @@ def on_packet(packet):
     else:
         return
 
-    # Prevent excessively large buffers
+    # prevent excessively large buffers
     if len(buf) > MAX_PENDING_SIZE:
         pending.pop(key, None)
         pending_times.pop(key, None)
         return
 
-    # Wait until the complete TLS record arrives
+    # wait until the complete TLS record arrives
     if len(buf) < 5 or len(buf) < 5 + u16(buf, 3):
         pending[key] = buf
         pending_times[key] = now
@@ -263,8 +288,10 @@ def on_packet(packet):
     pending.pop(key, None)
     pending_times.pop(key, None)
 
+    # gets parsed ch from ClientHello
     ch = client_parse_hello(buf)
 
+    # generate fingerprint
     if ch:
         fingerprint = dict(
             ja4=ja4(ch),
@@ -273,6 +300,7 @@ def on_packet(packet):
             n_ciphers=len(ch["ciphers"])
         )
 
+        # does additional checks to see if packet valid
         check_malicious_ja4(fingerprint, ip, packet[TCP].sport)
         detect_tls_connection_rate(ip, packet[TCP].sport)
         detect_tls_version(ch, ip, packet[TCP].sport)
@@ -342,10 +370,6 @@ def client_parse_hello(payload: bytes):
             extensions_len = u16(payload, p)
             p += 2
 
-        # Check that the extensions fit inside the payload
-        if p + extensions_len > len(payload):
-            return None
-
         # p + extensions_len is when packet should end, but have a safeguard for in case packet got truncated
         if p + extensions_len > len(payload):
             return None
@@ -368,6 +392,7 @@ def client_parse_hello(payload: bytes):
             # save extension type
             extensions.append(etype)
 
+            # extract info from different types of TLS extensions
             if etype == 0:
                 sni = True
             elif etype == 10 and len(data) >= 2:
@@ -389,6 +414,7 @@ def client_parse_hello(payload: bytes):
     except (IndexError, ValueError):
         return None
 
+# generate JA4 fingerprint, follows stands algorithm for JA4 creation
 def ja4(client_hello) -> str:
     no_grease = lambda xs: [x for x in xs if not is_grease(x)]
     ciphers = no_grease(client_hello["ciphers"])
@@ -418,6 +444,7 @@ def ja4(client_hello) -> str:
     return f"{a}_{b}_{c}"
 
 
+# passive sniffer listening on interface for tcp
 def start_sniffer(iface):
     print(f"[sniffer] Listening on {iface}")
 
